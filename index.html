@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Я здесь ебал</title>
+<meta name="theme-color" content="#111111">
+<link rel="icon" href="icon.svg?v=2" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Я здесь ебал">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+:root{--ink:#111;--soft:#1c1c1c;--line:#3a3a3a;--mute:#a3a3a3;--paper:#f1f1f1;--serif:ui-serif,"New York",Georgia,"Times New Roman",serif;--sans:-apple-system,"Helvetica Neue",Arial,sans-serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--ink);color:var(--paper);font:16px/1.45 var(--sans);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;min-height:44px}
+:focus-visible{outline:2px solid var(--paper);outline-offset:2px}
+header{display:flex;align-items:center;gap:12px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;border-bottom:1px solid var(--line)}
+header img{width:34px;height:34px;border-radius:9px}
+h1{font:400 21px/1 var(--serif);margin:0;margin-right:auto;white-space:nowrap}
+nav{display:flex;gap:18px}
+nav button{color:var(--mute);padding:0;border-bottom:1px solid transparent}
+nav button[aria-selected=true]{color:var(--paper);border-color:var(--paper)}
+main{position:relative;flex:1;min-height:0}
+#map{position:absolute;inset:0;background:#ffe1e8}
+#map.placing canvas{cursor:crosshair}
+.pin{width:44px;height:44px;padding:4px;background:none}
+.pin img{display:block;width:36px;height:36px;filter:drop-shadow(0 0 1px #7a1233) drop-shadow(0 2px 5px #7a1233aa)}
+.pin.active img{width:44px;height:44px;margin:-4px}
+.zones{position:absolute;top:12px;left:12px;display:flex;gap:8px}
+.zones button{padding:0 18px;background:var(--ink);border-radius:22px}
+#add{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);background:var(--ink);border-radius:26px;height:52px;padding:0 24px;white-space:nowrap;box-shadow:0 6px 24px #0005}
+#add[aria-pressed=true]{background:var(--paper);color:var(--ink)}
+#msg{position:absolute;left:50%;bottom:98px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);background:var(--ink);padding:8px 16px;border-radius:12px;font-size:14px;text-align:center;pointer-events:none}
+#msg:empty{display:none}
+#sheet{position:absolute;left:0;right:0;bottom:0;z-index:5;background:#f0b3c2 url(rabbits.jpg) 0 0/340px;color:#5c1029;padding:16px 16px calc(16px + env(safe-area-inset-bottom));max-width:460px;box-shadow:0 0 40px #0006}
+#sheet :focus-visible{outline-color:#a81e4b}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+#sheet h2,#date,#sheet textarea,#del,#more{background:#fffaf8;color:#5c1029;border:0;border-radius:22px}
+#sheet h2{font:400 22px/44px var(--serif);margin:0;padding:0 18px}
+#date{height:44px;padding:0 16px;font:16px var(--sans);color-scheme:light;-webkit-appearance:none;appearance:none}
+textarea{display:block;width:100%;height:120px;resize:none;background:var(--soft);color:var(--paper);border:1px solid var(--line);border-radius:10px;padding:12px;font:16px/1.45 var(--sans)}
+textarea::placeholder{color:var(--mute)}
+.row{display:flex;justify-content:space-between;margin-top:12px}
+.row button{padding:0 18px;border-radius:22px}
+#sheet textarea{border-radius:16px}
+#sheet textarea::placeholder{color:#96566b}
+#save{background:#a81e4b;color:#fff}
+#notes{position:absolute;inset:0;z-index:6;overflow:auto;background:radial-gradient(90% 60% at 85% 0,#4a4a4a,#1d1d1d 60%,#111)}
+#notes::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.13;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E")}
+ol{position:relative;list-style:none;margin:0 auto;padding:12px 20px 48px;max-width:680px}
+li button{display:grid;grid-template-columns:64px 1fr;width:100%;text-align:left;padding:20px 0;border-bottom:1px solid #fff3}
+li .n{font:400 38px/1 var(--serif)}
+li .t{white-space:pre-wrap;overflow-wrap:anywhere}
+li .t.none{color:#bdbdbd;font-style:italic}
+li small{display:block;color:#bdbdbd;margin-top:6px;font-size:13px}
+#empty{position:relative;max-width:320px;margin:18vh auto 0;padding:0 20px;text-align:center;font:400 22px/1.35 var(--serif)}
+@media(max-width:380px){h1{font-size:17px}nav{gap:12px}}
+@media(min-width:700px){#sheet{left:16px;bottom:34px;width:400px;border-radius:16px;padding:20px}}
+/* Лёгкие кнопки поверх карты */
+.zones button,#add,#msg{background:#fffc;color:#111;font-size:15px;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:0 1px 6px #7a123326}
+.zones button{min-height:36px;padding:0 14px;position:relative}
+.zones button::after{content:"";position:absolute;inset:-4px}
+#add{height:44px;padding:0 20px;bottom:36px}
+#msg{bottom:92px;font-size:14px}
+.zones button:hover,#add:hover{background:#fff}
+#add[aria-pressed=true]{background:#111;color:#fff}
+#map .maplibregl-ctrl-group{background:#fffc;box-shadow:0 1px 6px #7a123326;border-radius:12px}
+#map .maplibregl-ctrl-group button{width:36px;height:36px;min-height:36px}
+/* Поиск адреса */
+#search{position:absolute;top:12px;left:12px;right:12px;max-width:460px;z-index:4;display:flex;background:#fffffff0;color:#111;border-radius:22px;box-shadow:0 1px 6px #7a123326}
+#search:focus-within{box-shadow:0 0 0 2px #a81e4b}
+#q{flex:1;min-width:0;height:44px;border:0;background:none;color:#111;font:16px var(--sans);padding:0 8px 0 18px;outline:0;-webkit-appearance:none;appearance:none}
+#q::placeholder{color:#666}
+#search>button{padding:0 18px}
+#found{position:absolute;top:50px;left:0;right:0;margin:0;padding:6px;list-style:none;background:#fff;border-radius:18px;box-shadow:0 6px 24px #7a123340;max-height:46vh;overflow:auto}
+#found button,#found p{display:block;width:100%;margin:0;text-align:left;padding:10px 12px;border-radius:12px;font-size:15px;line-height:1.3}
+#found button:hover,#found button:focus-visible{background:#ffe1e8}
+#found small{display:block;color:#666;font-size:13px;margin-top:2px}
+.zones{top:66px}
+#map .maplibregl-ctrl-top-right{top:56px}
+.target{width:22px;height:22px;border-radius:50%;border:3px solid #111;background:#fff8;pointer-events:none}
+.row{gap:8px}
+.row button{white-space:nowrap}
+@media(max-width:380px){.row button{padding:0 14px}}
+/* Приветствие при первом запуске */
+#hello{width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#f0b3c2;overflow:hidden}
+#hello img{display:block;height:100%;width:min(100vw,60vh);margin:0 auto;object-fit:cover}
+#hello button{position:absolute;left:50%;bottom:calc(36px + env(safe-area-inset-bottom));transform:translateX(-50%);height:54px;padding:0 40px;border-radius:27px;background:#a81e4b;color:#fff;font-size:18px;font-weight:600;outline-color:#5c1029}
+/* Вход по кодовому слову */
+#lock{width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;padding:24px;border:0;background:#f0b3c2 url(rabbits.jpg) 0 0/340px;color:#5c1029}
+#lock[open]{display:grid;place-items:center}
+#lock form{width:min(100%,340px);background:#fffaf8;border-radius:22px;padding:24px;text-align:center}
+#lock label{display:block;font:400 24px/1.2 var(--serif);margin-bottom:16px}
+#lock input{width:100%;height:50px;border:1px solid #d9718f;border-radius:14px;background:#fff;color:#5c1029;font:18px var(--sans);text-align:center;padding:0 12px}
+#lock p{min-height:22px;margin:10px 0;font-size:15px}
+#lock button{width:100%;height:50px;border-radius:25px;background:#a81e4b;color:#fff;font-weight:600}
+#lock button:disabled{opacity:.6}
+#lock :focus-visible{outline-color:#a81e4b}
+</style>
+</head>
+<body>
+<header>
+  <img src="icon.svg?v=2" alt=""><h1>Я здесь ебал</h1>
+  <nav role="tablist">
+    <button role="tab" id="tabMap" aria-selected="true">Карта</button>
+    <button role="tab" id="tabNotes" aria-selected="false">Заметки</button>
+  </nav>
+</header>
+<main>
+  <div id="map"></div>
+  <form id="search" role="search">
+    <input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Найти адрес" aria-label="Найти адрес">
+    <button>Найти</button>
+    <ul id="found" hidden></ul>
+  </form>
+  <div class="zones"><button id="russia">Россия</button><button id="moscow">Москва</button></div>
+  <div id="msg" role="status"></div>
+  <button id="add" aria-pressed="false">Поставить булавку</button>
+  <form id="sheet" hidden>
+    <div class="top"><h2>Кого</h2><input type="date" id="date" aria-label="Дата" required></div>
+    <textarea id="text" aria-label="Заметка" placeholder="Что здесь было?"></textarea>
+    <div class="row"><button type="button" id="del">Удалить</button><button type="button" id="more">Ещё одна здесь</button><button id="save">Готово</button></div>
+  </form>
+  <section id="notes" hidden><p id="empty">Пока пусто. Поставьте первую булавку на карте.</p><ol id="list"></ol></section>
+</main>
+<dialog id="lock">
+  <form><label for="word">Кодовое слово</label>
+    <input id="word" type="password" autocomplete="off" autocapitalize="none" required>
+    <p id="wrong" role="alert"></p><button>Войти</button></form>
+</dialog>
+<dialog id="hello">
+  <img alt="Поздравление">
+  <form method="dialog"><button>Начать</button></form>
+</dialog>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+const $ = id => document.getElementById(id), KEY = 'ya-zdes-byl';
+// Порядок задаёт важность: при нехватке места первыми остаются верхние.
+const CITIES = [
+  ['Москва', 37.62, 55.75], ['Санкт-Петербург', 30.32, 59.94], ['Новосибирск', 82.93, 55.03], ['Екатеринбург', 60.61, 56.84],
+  ['Владивосток', 131.89, 43.12], ['Казань', 49.11, 55.80], ['Красноярск', 92.87, 56.01], ['Якутск', 129.73, 62.03],
+  ['Сочи', 39.72, 43.59], ['Калининград', 20.51, 54.71], ['Мурманск', 33.08, 68.97], ['Иркутск', 104.28, 52.29],
+  ['Хабаровск', 135.07, 48.48], ['Магадан', 150.80, 59.56], ['Петропавловск-Камчатский', 158.65, 53.02], ['Норильск', 88.20, 69.35],
+  ['Анадырь', 177.51, 64.73], ['Нижний Новгород', 44.00, 56.33], ['Самара', 50.15, 53.20], ['Ростов-на-Дону', 39.72, 47.24],
+  ['Краснодар', 38.98, 45.04], ['Омск', 73.37, 54.99], ['Уфа', 55.97, 54.74], ['Челябинск', 61.40, 55.16],
+  ['Пермь', 56.25, 58.01], ['Волгоград', 44.52, 48.71], ['Воронеж', 39.20, 51.66], ['Саратов', 46.03, 51.53],
+  ['Архангельск', 40.54, 64.54], ['Тюмень', 65.53, 57.15], ['Сургут', 73.40, 61.25], ['Томск', 84.95, 56.48],
+  ['Чита', 113.50, 52.03], ['Улан-Удэ', 107.61, 51.83], ['Благовещенск', 127.54, 50.27], ['Южно-Сахалинск', 142.74, 46.96],
+  ['Астрахань', 48.03, 46.35], ['Махачкала', 47.50, 42.98], ['Оренбург', 55.10, 51.77], ['Барнаул', 83.78, 53.35],
+  ['Петрозаводск', 34.35, 61.79], ['Сыктывкар', 50.84, 61.67], ['Салехард', 66.60, 66.53], ['Ярославль', 39.89, 57.63],
+  ['Псков', 28.33, 57.82], ['Смоленск', 32.05, 54.78], ['Тула', 37.62, 54.19], ['Киров', 49.66, 58.60]
+];
+let pins = [];
+try { pins = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
+const markers = new Map();
+let current = null, placing = false, timer, map;
+
+function say(t, ms) { clearTimeout(timer); $('msg').textContent = t; if (ms) timer = setTimeout(() => $('msg').textContent = '', ms); }
+function store() {
+  try { localStorage.setItem(KEY, JSON.stringify(pins)); }
+  catch { say('Не удалось сохранить: браузер запретил хранение данных'); }
+}
+const title = p => p.place || p.lat.toFixed(4) + ', ' + p.lng.toFixed(4);
+const isoDay = at => { const d = new Date(at); return [String(d.getFullYear()).padStart(4, '0'), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'); };
+const date = p => new Date(p.at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+
+// Название места ищется в уже загруженной карте: координаты никуда не отправляются.
+function placeName(pt) {
+  const nameOf = f => f.properties['name:ru'] || f.properties.name;
+  const nearest = (layer, max, ok = () => true) => {
+    let best = null, bestD = max;
+    for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: layer })) {
+      if (!nameOf(f) || !ok(f)) continue;
+      const g = f.geometry;
+      const lines = g.type === 'Point' ? [[g.coordinates]] : g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+      for (const line of lines) {
+        const q = line.map(c => map.project(c));
+        for (let i = 0; i < q.length; i++) {
+          const a = q[i], b = q[i + 1] || a, dx = b.x - a.x, dy = b.y - a.y, len = dx * dx + dy * dy;
+          const k = len ? Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / len)) : 0;
+          const d = Math.hypot(pt.x - a.x - k * dx, pt.y - a.y - k * dy);
+          if (d < bestD) { bestD = d; best = nameOf(f); }
+        }
+      }
+    }
+    return best;
+  };
+  if (map.getZoom() < 5) {
+    const near = CITIES.map(([n, lng, lat]) => { const q = map.project([lng, lat]); return [Math.hypot(q.x - pt.x, q.y - pt.y), n]; }).sort((a, b) => a[0] - b[0])[0];
+    if (near[0] < 20) return near[1];
+  }
+  const street = map.getZoom() >= 13 && nearest('transportation_name', 120, f => !['path', 'track', 'rail', 'transit', 'ferry'].includes(f.properties.class));
+  return street || nearest('place', 60, f => ['city', 'town', 'village', 'suburb', 'quarter', 'neighbourhood'].includes(f.properties.class)) || '';
+}
+
+// Булавки с одинаковыми координатами встают рядом, до четырёх в ряд.
+function arrange() {
+  const groups = new Map();
+  for (const p of pins) { const k = p.lng + ',' + p.lat; groups.has(k) ? groups.get(k).push(p) : groups.set(k, [p]); }
+  for (const g of groups.values()) {
+    const rows = Math.ceil(g.length / 4);
+    g.forEach((p, i) => {
+      const row = Math.floor(i / 4), inRow = Math.min(4, g.length - row * 4);
+      markers.get(p.id)?.setOffset([(i % 4 - (inRow - 1) / 2) * 40, (row - (rows - 1) / 2) * 40]);
+    });
+  }
+}
+function draw(p) {
+  const el = document.createElement('button'), img = new Image();
+  el.className = 'pin'; el.setAttribute('aria-label', 'Булавка: ' + title(p));
+  img.src = 'pin.svg?v=3'; img.alt = ''; el.append(img);
+  el.onclick = e => { e.stopPropagation(); placing ? addPin(p.lng, p.lat, p.place) : open(p); };
+  markers.set(p.id, new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map));
+}
+// Поиск: наружу уходит только набранный текст, по нажатию «Найти».
+let target = null, searchNo = 0;
+function clearTarget() { target?.marker.remove(); target = null; setPlacing(false); }
+function hideFound() { searchNo++; $('found').hidden = true; }
+function showFound(items) { $('found').replaceChildren(...items); $('found').hidden = false; }
+function foundText(t) { const li = document.createElement('li'), p = document.createElement('p'); p.setAttribute('role', 'status'); p.textContent = t; li.append(p); return li; }
+function addressOf(x) {
+  const a = x.address || {}, street = a.road || a.pedestrian || a.square;
+  const city = a.city || a.town || a.village || a.hamlet || a.state || '';
+  const head = street ? street + (a.house_number ? ', ' + a.house_number : '') : x.name || x.display_name.split(',')[0];
+  return { head, rest: city && city !== head ? city : a.state && a.state !== head ? a.state : '' };
+}
+async function search(q) {
+  const no = ++searchNo;
+  showFound([foundText('Ищу…')]);
+  try {
+    const b = map.getBounds();
+    const res = await fetch('https://nominatim.openstreetmap.org/search?' + new URLSearchParams({
+      q, format: 'jsonv2', addressdetails: 1, limit: 6, countrycodes: 'ru', 'accept-language': 'ru',
+      viewbox: [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].join(',')
+    }));
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    if (no !== searchNo) return;
+    const seen = new Set(), items = [];
+    for (const x of data) {
+      const { head, rest } = addressOf(x), key = head + '|' + rest;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const li = document.createElement('li'), btn = document.createElement('button'), small = document.createElement('small');
+      btn.type = 'button'; btn.textContent = head; small.textContent = rest; btn.append(small);
+      btn.onclick = () => {
+        hideFound(); clearTarget(); close();
+        const at = [+x.lon, +x.lat], el = document.createElement('div');
+        el.className = 'target';
+        target = { lng: at[0], lat: at[1], place: rest ? head + ', ' + rest : head, marker: new maplibregl.Marker({ element: el }).setLngLat(at).addTo(map) };
+        $('q').value = head; $('q').blur(); setPlacing(false);
+        const area = !x.address?.road && x.boundingbox?.map(Number);
+        if (area && area[1] - area[0] > 0.02) map.fitBounds([[area[2], area[0]], [area[3], area[1]]], { padding: 40, maxZoom: 16 });
+        else map.flyTo({ center: at, zoom: 16.5 });
+      };
+      li.append(btn); items.push(li);
+    }
+    showFound(items.length ? items : [foundText('Ничего не нашлось. Попробуйте добавить город или номер дома.')]);
+  } catch { if (no === searchNo) showFound([foundText('Поиск не ответил. Проверьте интернет и попробуйте ещё раз.')]); }
+}
+function addPin(lng, lat, place) {
+  const p = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), lng, lat, place, note: '', at: Date.now() };
+  pins.push(p); store(); navigator.storage?.persist?.(); draw(p); arrange(); clearTarget();
+  say('Готово. Нажмите на булавку, чтобы записать заметку', 4000);
+  return p;
+}
+function setPlacing(on) {
+  placing = on;
+  $('add').setAttribute('aria-pressed', on);
+  $('add').textContent = on ? 'Отмена' : target ? 'Поставить булавку здесь' : 'Поставить булавку';
+  $('map').classList.toggle('placing', on);
+  say(on ? 'Нажмите на место на карте' : '');
+}
+function commit() { if (current) { current.note = $('text').value.trim(); store(); } }
+function close() {
+  commit();
+  if (current) markers.get(current.id)?.getElement().classList.remove('active');
+  current = null; $('sheet').hidden = true; $('add').hidden = false;
+}
+function open(p) {
+  close(); setPlacing(false);
+  current = p;
+  $('date').value = isoDay(p.at);
+  $('text').value = p.note;
+  $('sheet').hidden = false; $('add').hidden = true;
+  markers.get(p.id)?.getElement().classList.add('active');
+  $('text').focus();
+}
+function list() {
+  $('empty').hidden = pins.length > 0;
+  // По дате, от ранних к поздним; в один день - в порядке добавления.
+  const byDate = [...pins].sort((a, b) => isoDay(a.at).localeCompare(isoDay(b.at)));
+  $('list').replaceChildren(...byDate.map((p, i) => {
+    const li = document.createElement('li'), b = document.createElement('button');
+    const n = document.createElement('span'), box = document.createElement('span'), t = document.createElement('span'), s = document.createElement('small');
+    n.className = 'n'; n.textContent = i + 1;
+    t.className = p.note ? 't' : 't none'; t.textContent = p.note || 'Без заметки';
+    s.textContent = title(p) + ' · ' + date(p);
+    box.append(t, s); b.append(n, box); li.append(b);
+    b.onclick = () => { tab(false); map?.jumpTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 14) }); open(p); };
+    return li;
+  }));
+}
+function tab(notes) {
+  close(); setPlacing(false);
+  $('notes').hidden = !notes;
+  $('tabNotes').setAttribute('aria-selected', notes);
+  $('tabMap').setAttribute('aria-selected', !notes);
+  if (notes) list();
+}
+
+$('tabMap').onclick = () => tab(false);
+$('tabNotes').onclick = () => tab(true);
+$('text').oninput = () => { if (current) { current.note = $('text').value; store(); } };
+$('date').onchange = () => {
+  const v = $('date').value;
+  if (current && v) { current.at = new Date(v + 'T12:00').getTime(); store(); }
+};
+$('sheet').onsubmit = e => { e.preventDefault(); close(); };
+$('more').onclick = () => {
+  if (!current) return;
+  const { lng, lat, place } = current;
+  close(); open(addPin(lng, lat, place));
+};
+$('del').onclick = () => {
+  if (!current || !confirm('Удалить булавку и заметку? Вернуть их будет нельзя.')) return;
+  const p = current; close();
+  markers.get(p.id)?.remove(); markers.delete(p.id);
+  pins = pins.filter(x => x !== p); store(); arrange();
+};
+addEventListener('keydown', e => { if (e.key === 'Escape') { hideFound(); close(); setPlacing(false); } });
+
+async function start() {
+  const style = await (await fetch('https://tiles.openfreemap.org/styles/positron')).json();
+  for (const l of style.layers) {
+    if (l.layout?.['text-field'] && JSON.stringify(l.layout['text-field']).includes('name'))
+      l.layout['text-field'] = ['coalesce', ['get', 'name:ru'], ['get', 'name']];
+  }
+  // Розовая палитра: белые улицы на светло-розовом, насыщенная вода, бордовые подписи.
+  const fills = { background: '#ffe1e8', park: '#ffd0da', water: '#f58aa6', landuse_residential: '#ffe1e8', landcover_wood: '#ffcbd6', building: '#fbbccb', landcover_ice_shelf: '#fff2f5', landcover_glacier: '#fff2f5', 'aeroway-area': '#fff2f5', road_area_pier: '#ffe1e8' };
+  for (const l of style.layers) {
+    const paint = l.paint ||= {}, road = l['source-layer'] === 'transportation' && l.type === 'line';
+    if (fills[l.id]) paint[l.type === 'background' ? 'background-color' : 'fill-color'] = fills[l.id];
+    if (l.id === 'building') paint['fill-outline-color'] = '#ee9db1';
+    if (l.id === 'waterway') paint['line-color'] = '#f58aa6';
+    if (l.id.startsWith('boundary')) paint['line-color'] = '#c4436a';
+    if (road && l.id.endsWith('casing')) paint['line-color'] = '#e07593';
+    if (road && l.id.endsWith('subtle')) paint['line-color'] = '#ef9ab0';
+    if (l.id === 'highway_minor' || l.id === 'highway_path') { paint['line-color'] = '#fff'; paint['line-opacity'] = 1; }
+    if (l.type === 'symbol' && l.layout?.['text-field']) {
+      const water = l['source-layer'].startsWith('water');
+      paint['text-color'] = water ? '#fff' : '#5c1029';
+      paint['text-halo-color'] = water ? '#b83a61' : '#fff';
+      paint['text-halo-width'] = 1.3;
+    }
+    if (l.id.startsWith('railway')) paint['line-color'] = l.id.endsWith('dashline') ? '#fff2f5' : '#e6a0b2';
+    if (l.id.startsWith('aeroway') && l.type === 'line') paint['line-color'] = '#fff2f5';
+    if (l.id === 'highway-name-minor') l.minzoom = 14;
+    // На мелком масштабе города рисует слой ниже, дальше - сама карта.
+    if (l.id.startsWith('label_city')) l.minzoom = 5;
+  }
+  style.sources.cities = { type: 'geojson', data: { type: 'FeatureCollection', features: CITIES.map(([name, lng, lat], i) => ({ type: 'Feature', properties: { name, rank: i }, geometry: { type: 'Point', coordinates: [lng, lat] } })) } };
+  const font = style.layers.find(l => l.id === 'label_city').layout['text-font'];
+  style.layers.push(
+    { id: 'ru-dots', type: 'circle', source: 'cities', maxzoom: 5, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 2, 4, 4], 'circle-color': '#a81e4b', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1 } },
+    { id: 'ru-names', type: 'symbol', source: 'cities', maxzoom: 5, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': ['interpolate', ['linear'], ['zoom'], 0, 10, 4, 14], 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 0.5, 'text-justify': 'auto', 'text-padding': 1, 'symbol-sort-key': ['get', 'rank'] }, paint: { 'text-color': '#5c1029', 'text-halo-color': '#fff', 'text-halo-width': 1.3 } });
+  map = new maplibregl.Map({ container: 'map', style, center: [37.6176, 55.7520], zoom: 13.2, dragRotate: false, attributionControl: { compact: false } });
+  map.touchZoomRotate.disableRotation();
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  pins.forEach(draw); arrange();
+  $('russia').onclick = () => map.fitBounds([[16, 42], [182, 74]], { padding: 10 });
+  $('moscow').onclick = () => map.flyTo({ center: [37.6176, 55.7520], zoom: 13.2 });
+  $('add').onclick = () => target && !placing ? addPin(target.lng, target.lat, target.place) : setPlacing(!placing);
+  $('search').onsubmit = e => { e.preventDefault(); const q = $('q').value.trim(); if (q) search(q); };
+  $('q').oninput = () => { hideFound(); if (target) clearTarget(); };
+  map.on('click', e => {
+    hideFound();
+    if (!placing) return close();
+    addPin(e.lngLat.wrap().lng, e.lngLat.lat, placeName(e.point));
+  });
+}
+$('search').onsubmit = e => e.preventDefault();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+// Первый вход: слово расшифровывает поздравление и первую запись. Само слово нигде не сохраняется.
+const OPENED = 'privet-pokazan';
+let opened = false;
+try { opened = !!localStorage.getItem(OPENED); } catch {}
+async function unlock(word) {
+  const res = await fetch('secret.bin', { cache: 'no-store' });
+  if (!res.ok) throw new Error('net');
+  const raw = new Uint8Array(await res.arrayBuffer());
+  const text = word.normalize('NFC').toLowerCase().trim().split(/\s+/).join(' ');
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(text), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: raw.slice(0, 16), iterations: 600000 }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const data = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(16, 28) }, key, raw.slice(28)));
+  const n = new DataView(data.buffer).getUint32(0, true);
+  return { seed: JSON.parse(new TextDecoder().decode(data.slice(4, 4 + n))), picture: new Blob([data.slice(4 + n)], { type: 'image/jpeg' }) };
+}
+if (!opened) {
+  $('lock').showModal();
+  $('lock').oncancel = e => e.preventDefault();
+  $('lock').onclose = () => { if (!opened) $('lock').showModal(); };
+  $('lock').querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const btn = $('lock').querySelector('button');
+    btn.disabled = true; $('wrong').textContent = 'Проверяю…';
+    try {
+      const { seed, picture } = await unlock($('word').value);
+      const img = $('hello').querySelector('img');
+      img.src = URL.createObjectURL(picture);
+      await img.decode().catch(() => {});
+      if (!pins.length) { pins = seed; store(); if (map) { pins.forEach(draw); arrange(); } }
+      try { localStorage.setItem(OPENED, '1'); } catch {}
+      opened = true; $('word').value = '';
+      $('hello').showModal(); $('lock').close();
+    } catch (err) {
+      $('wrong').textContent = err.name === 'OperationError' ? 'Слово не подошло' : 'Не получилось загрузить. Проверьте интернет';
+    }
+    btn.disabled = false;
+  };
+}
+start().catch(() => say('Карта не загрузилась. Проверьте интернет и обновите страницу'));
+</script>
+</body>
+</html>
