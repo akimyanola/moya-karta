@@ -109,6 +109,7 @@ li small{display:block;color:#bdbdbd;margin-top:6px;font-size:13px}
 #export button:hover{background:#fff2}
 #export p{flex-basis:100%;margin:0;font-size:14px;color:#bdbdbd}
 #export p:empty{display:none}
+@media(max-width:400px){.zones{gap:6px}.zones button{padding:0 12px}}
 </style>
 </head>
 <body>
@@ -126,7 +127,7 @@ li small{display:block;color:#bdbdbd;margin-top:6px;font-size:13px}
     <button>Найти</button>
     <ul id="found" hidden></ul>
   </form>
-  <div class="zones"><button id="russia">Россия</button><button id="moscow">Москва</button></div>
+  <div class="zones"><button id="world">Мир</button><button id="russia">Россия</button><button id="moscow">Москва</button></div>
   <div id="msg" role="status"></div>
   <button id="add" aria-pressed="false">Поставить булавку</button>
   <form id="sheet" hidden>
@@ -162,7 +163,8 @@ const CITIES = [
   ['Чита', 113.50, 52.03], ['Улан-Удэ', 107.61, 51.83], ['Благовещенск', 127.54, 50.27], ['Южно-Сахалинск', 142.74, 46.96],
   ['Астрахань', 48.03, 46.35], ['Махачкала', 47.50, 42.98], ['Оренбург', 55.10, 51.77], ['Барнаул', 83.78, 53.35],
   ['Петрозаводск', 34.35, 61.79], ['Сыктывкар', 50.84, 61.67], ['Салехард', 66.60, 66.53], ['Ярославль', 39.89, 57.63],
-  ['Псков', 28.33, 57.82], ['Смоленск', 32.05, 54.78], ['Тула', 37.62, 54.19], ['Киров', 49.66, 58.60]
+  ['Псков', 28.33, 57.82], ['Смоленск', 32.05, 54.78], ['Тула', 37.62, 54.19], ['Киров', 49.66, 58.60],
+  ["Нью-Йорк", -74.01, 40.71], ["Лос-Анджелес", -118.24, 34.05], ["Мехико", -99.13, 19.43], ["Сан-Паулу", -46.63, -23.55], ["Буэнос-Айрес", -58.38, -34.6], ["Каир", 31.24, 30.04], ["Кейптаун", 18.42, -33.92], ["Найроби", 36.82, -1.29], ["Лагос", 3.38, 6.52], ["Дубай", 55.27, 25.2], ["Дели", 77.21, 28.61], ["Пекин", 116.41, 39.9], ["Токио", 139.69, 35.69], ["Бангкок", 100.5, 13.76], ["Сингапур", 103.82, 1.35], ["Сидней", 151.21, -33.87], ["Торонто", -79.38, 43.65], ["Чикаго", -87.63, 41.88], ["Майами", -80.19, 25.76], ["Сан-Франциско", -122.42, 37.77], ["Ванкувер", -123.12, 49.28], ["Гавана", -82.38, 23.13], ["Богота", -74.07, 4.71], ["Лима", -77.04, -12.05], ["Сантьяго", -70.67, -33.45], ["Рио-де-Жанейро", -43.17, -22.91], ["Касабланка", -7.59, 33.57], ["Тель-Авив", 34.78, 32.09], ["Тегеран", 51.39, 35.69], ["Мумбаи", 72.88, 19.08], ["Гонконг", 114.17, 22.32], ["Шанхай", 121.47, 31.23], ["Сеул", 126.98, 37.57], ["Джакарта", 106.85, -6.21], ["Денпасар", 115.22, -8.65], ["Мельбурн", 144.96, -37.81], ["Окленд", 174.76, -36.85], ["Тбилиси", 44.79, 41.72], ["Ереван", 44.51, 40.18], ["Алматы", 76.89, 43.24], ["Ташкент", 69.24, 41.3], ["Париж", 2.35, 48.86], ["Лондон", -0.13, 51.51], ["Рим", 12.5, 41.9], ["Мадрид", -3.7, 40.42], ["Берлин", 13.4, 52.52], ["Стамбул", 28.98, 41.01], ["Минск", 27.56, 53.9], ["Афины", 23.73, 37.98], ["Лиссабон", -9.14, 38.72], ["Стокгольм", 18.07, 59.33], ["Вена", 16.37, 48.21], ["Прага", 14.42, 50.09], ["Варшава", 21.01, 52.23], ["Барселона", 2.17, 41.39], ["Амстердам", 4.9, 52.37], ["Милан", 9.19, 45.46], ["Белград", 20.46, 44.82], ["Хельсинки", 24.94, 60.17], ["Киев", 30.52, 50.45], ["Рейкьявик", -21.94, 64.15]
 ];
 let pins = [];
 try { pins = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
@@ -268,6 +270,12 @@ function near(a, b) {
 }
 const regions = new Intl.DisplayNames(['ru'], { type: 'region' });
 const countryName = c => { try { return regions.of(c.toUpperCase()); } catch { return ''; } };
+// Обычно ищем в своей стране; после кнопки «Мир» или когда карта за её пределами - везде.
+let wholeWorld = false;
+const anywhere = () => {
+  const c = map.getCenter().wrap();
+  return wholeWorld || c.lng < ZONE[0] || c.lng > ZONE[2] || c.lat < ZONE[1] || c.lat > ZONE[3];
+};
 const closeUp = () => map.getZoom() >= 7;
 function score(x, q, house) {
   const want = words(q).filter(w => !/^\d/.test(w) || w.length === 5), have = words(x.all);
@@ -285,17 +293,18 @@ function item(x) {
   const line = x.street && (x.house ? x.street + ', ' + x.house : x.street);
   const head = (x.wantHouse && x.house && line) || x.name || line;
   const country = countryName(x.cc);
-  const rest = [...new Set([line, x.city, ONE_COUNTRY && x.city ? '' : country])].filter(t => t && t !== head && !(t === x.street && head.startsWith(t)));
+  const rest = [...new Set([line, x.city, ONE_COUNTRY && x.city && COUNTRIES.includes((x.cc || '').toLowerCase()) ? '' : country])].filter(t => t && t !== head && !(t === x.street && head.startsWith(t)));
   return { ...x, head, rest: rest.join(', '), all: [x.name, x.street, x.city, x.extra, country].filter(Boolean).join(' ') };
 }
 let photonOff = 0;
 async function photon(q, house, signal) {
-  const p = new URLSearchParams({ q, limit: 12, bbox: ZONE.join(',') });
+  const p = new URLSearchParams({ q, limit: 12 }), wide = anywhere();
+  if (!wide) p.set('bbox', ZONE.join(','));
   if (closeUp()) { const c = map.getCenter(); p.set('lat', c.lat.toFixed(2)); p.set('lon', c.lng.toFixed(2)); p.set('zoom', 11); }
   if (Date.now() < photonOff) throw new Error('pause');
   const res = await fetch('https://photon.komoot.io/api/?' + p, { signal }).catch(e => { if (e.name !== 'AbortError') photonOff = Date.now() + 300000; throw e; });
   if (!res.ok) { photonOff = Date.now() + 300000; throw new Error(res.status); }
-  return (await res.json()).features.filter(f => COUNTRIES.includes((f.properties.countrycode || '').toLowerCase())).map((f, rank) => {
+  return (await res.json()).features.filter(f => wide || COUNTRIES.includes((f.properties.countrycode || '').toLowerCase())).map((f, rank) => {
     const o = f.properties, e = o.extent, isStreet = o.type === 'street';
     return item({
       key: (o.osm_type || '') + o.osm_id, rank, wantHouse: !!house, lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1],
@@ -305,9 +314,14 @@ async function photon(q, house, signal) {
     });
   }).filter(x => x.head);
 }
-async function nominatim(q, house) {
-  const p = new URLSearchParams({ q, format: 'jsonv2', addressdetails: 1, limit: 8, countrycodes: COUNTRIES.join(','), 'accept-language': 'ru' });
+async function nominatim(q, house, nearby) {
+  const p = new URLSearchParams({ q, format: 'jsonv2', addressdetails: 1, limit: 8, 'accept-language': /[а-яё]/i.test(q) ? 'ru' : 'mul' });
+  if (!anywhere()) p.set('countrycodes', COUNTRIES.join(','));
   if (closeUp()) { const b = map.getBounds(); p.set('viewbox', [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map(n => n.toFixed(2)).join(',')); }
+  if (nearby) {
+    const c = map.getCenter();
+    p.set('viewbox', [c.lng - 0.12, c.lat + 0.08, c.lng + 0.12, c.lat - 0.08].map(n => n.toFixed(2)).join(',')); p.set('bounded', 1);
+  }
   const res = await fetch('https://nominatim.openstreetmap.org/search?' + p);
   if (!res.ok) throw new Error(res.status);
   return (await res.json()).map((o, rank) => {
@@ -356,7 +370,8 @@ function areaOf(q) {
   const w = words(q);
   for (const [name, lng, lat] of CITIES) {
     const n = words(name), at = w.findIndex((_, i) => n.every((t, k) => near(w[i + k] || '', t) >= 0.8 && (w[i + k] || '').length >= t.length - 1));
-    if (at >= 0 && w.length > n.length) return { name, lng, lat, want: w.filter((_, i) => i < at || i >= at + n.length) };
+    const want = w.filter((_, i) => i < at || i >= at + n.length);
+    if (at >= 0 && want.some(t => t.length > 3 && !/^\d/.test(t))) return { name, lng, lat, want };
   }
   if (map.getZoom() < 11) return null;
   const c = map.getCenter();
@@ -429,14 +444,26 @@ async function search(raw) {
   const got = await Promise.allSettled([nominatim(q, house), photon(q, house)]);
   if (no !== searchNo) return;
   let lists = got.map(g => g.value || []), note = '';
-  const exact = l => l.flat().some(x => house && (x.house === house || x.house.split(/[^\p{L}\p{N}]/u)[0] === house) && score(x, q, house) > (closeUp() ? 5 : 9));
+  const fits = x => {
+    if (!closeUp()) return score(x, q, house) > 9;
+    const named = words(x.city).some(c => c.length > 2 && words(q).some(w => near(w, c) >= 0.8));
+    return score(x, q, house) > 5 && (named || map.getCenter().distanceTo(new maplibregl.LngLat(x.lng, x.lat)) < 60000);
+  };
+  const exact = l => l.flat().some(x => house && (x.house === house || x.house.split(/[^\p{L}\p{N}]/u)[0] === house) && fits(x));
   const poor = house ? !exact(lists) : !lists.flat().length, close = poor ? await findStreets(q) : [], fix = close[0];
   if (no !== searchNo) return;
   if (fix) {
     await new Promise(ok => setTimeout(ok, 1100));
     if (no !== searchNo) return;
     q = fix.name + (house ? ' ' + house : '') + (fix.city ? ', ' + fix.city : '');
-    lists.push(await nominatim(q, house).catch(() => []));
+    lists.push(await nominatim(q, house, !fix.city).catch(() => []));
+    if (no !== searchNo) return;
+  }
+  if (house && !exact(lists) && /[a-z]/i.test(q) && !q.toLowerCase().startsWith(house)) {
+    const k = q.toLowerCase().lastIndexOf(house);
+    await new Promise(ok => setTimeout(ok, 1100));
+    if (no !== searchNo) return;
+    if (k > 0) lists.push(await nominatim(house + ' ' + tidy(q.slice(0, k) + ' ' + q.slice(k + house.length)), house).catch(() => []));
     if (no !== searchNo) return;
   }
   if (house && !exact(lists)) {
@@ -655,8 +682,9 @@ async function start() {
   map.touchZoomRotate.disableRotation();
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   pins.forEach(draw); arrange();
-  $('russia').onclick = () => map.fitBounds([[16, 42], [182, 74]], { padding: 10 });
-  $('moscow').onclick = () => map.flyTo({ center: [37.6176, 55.7520], zoom: 13.2 });
+  $('world').onclick = () => { wholeWorld = true; map.fitBounds([[-168, -55], [190, 74]], { padding: 6 }); };
+  $('russia').onclick = () => { wholeWorld = false; map.fitBounds([[16, 42], [182, 74]], { padding: 10 }); };
+  $('moscow').onclick = () => { wholeWorld = false; map.flyTo({ center: [37.6176, 55.7520], zoom: 13.2 }); };
   $('add').onclick = () => target && !placing ? addPin(target.lng, target.lat, target.place) : setPlacing(!placing);
   $('search').onsubmit = e => { e.preventDefault(); const q = $('q').value.trim(); if (q) search(q); };
   $('q').oninput = () => { hideFound(); if (target) clearTarget(); suggest(); };
