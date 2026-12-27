@@ -102,6 +102,13 @@ li small{display:block;color:#bdbdbd;margin-top:6px;font-size:13px}
 #lock button{width:100%;height:50px;border-radius:25px;background:#a81e4b;color:#fff;font-weight:600}
 #lock button:disabled{opacity:.6}
 #lock :focus-visible{outline-color:#a81e4b}
+/* Экспорт */
+#export{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:680px;margin:0 auto;padding:16px 20px 0}
+#export span{margin-right:auto;color:#bdbdbd;font-size:15px}
+#export button{padding:0 18px;border:1px solid #fff6;border-radius:22px;font-size:15px}
+#export button:hover{background:#fff2}
+#export p{flex-basis:100%;margin:0;font-size:14px;color:#bdbdbd}
+#export p:empty{display:none}
 </style>
 </head>
 <body>
@@ -127,7 +134,8 @@ li small{display:block;color:#bdbdbd;margin-top:6px;font-size:13px}
     <textarea id="text" aria-label="Заметка" placeholder="Что здесь было?"></textarea>
     <div class="row"><button type="button" id="del">Удалить</button><button type="button" id="more">Ещё одна здесь</button><button id="save">Готово</button></div>
   </form>
-  <section id="notes" hidden><p id="empty">Пока пусто. Поставьте первую булавку на карте.</p><ol id="list"></ol></section>
+  <section id="notes" hidden><p id="empty">Пока пусто. Поставьте первую булавку на карте.</p><div id="export"><span>Сохранить список</span><button id="toPdf">PDF</button><button id="toTxt">Текст</button><p id="exMsg" role="status"></p></div>
+    <ol id="list"></ol></section>
 </main>
 <dialog id="lock">
   <form><label for="word">Кодовое слово</label>
@@ -292,10 +300,100 @@ function open(p) {
   markers.get(p.id)?.getElement().classList.add('active');
   $('text').focus();
 }
+const sorted = () => [...pins].sort((a, b) => isoDay(a.at).localeCompare(isoDay(b.at)));
+
+// Экспорт: файл собирается на самом устройстве и никуда не отправляется.
+function asText() {
+  return 'Я здесь ебал\n\n' + sorted().map((p, i) => `${i + 1}. ${p.note || 'Без заметки'}\n${title(p)}\n${date(p)}`).join('\n\n') + '\n';
+}
+function wrap(c, text, width) {
+  const out = [];
+  for (const para of text.split('\n')) {
+    let line = '';
+    for (let word of para.split(/\s+/)) {
+      if (line && c.measureText(line + ' ' + word).width <= width) { line += ' ' + word; continue; }
+      if (line) out.push(line);
+      while (c.measureText(word).width > width) {
+        const chars = [...word];
+        let n = chars.length;
+        while (n > 1 && c.measureText(chars.slice(0, n).join('')).width > width) n--;
+        out.push(chars.slice(0, n).join('')); word = chars.slice(n).join('');
+      }
+      line = word;
+    }
+    out.push(line);
+  }
+  return out;
+}
+// Страницы A4 рисуются на холсте: так кириллица и эмодзи видны на любом телефоне.
+async function asPdf() {
+  const W = 1240, H = 1754, M = 110, X = M + 110, pages = [];
+  const serif = getComputedStyle(document.querySelector('h1')).fontFamily, sans = getComputedStyle(document.body).fontFamily;
+  let cv, c, y;
+  const flush = async () => pages.push(new Uint8Array(await (await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.88))).arrayBuffer()));
+  const page = () => {
+    cv = document.createElement('canvas'); cv.width = W; cv.height = H; c = cv.getContext('2d');
+    c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.textBaseline = 'top'; y = M;
+  };
+  const put = async (text, x, font, color, step) => {
+    if (y + step > H - M) { await flush(); page(); }
+    c.font = font; c.fillStyle = color; c.fillText(text, x, y); y += step;
+  };
+  page();
+  await put('Я здесь ебал', M, '600 56px ' + serif, '#5c1029', 110);
+  for (const [i, p] of sorted().entries()) {
+    const big = '32px ' + sans, small = '24px ' + sans;
+    c.font = big; const note = wrap(c, p.note || 'Без заметки', W - M - X);
+    c.font = small; const info = wrap(c, title(p) + ' · ' + date(p), W - M - X);
+    if (y + 44 + info.length * 34 > H - M) { await flush(); page(); }
+    c.font = '48px ' + serif; c.fillStyle = '#a81e4b'; c.fillText(i + 1, M, y - 8);
+    for (const l of note) await put(l, X, big, '#111', 44);
+    y += 6;
+    for (const l of info) await put(l, X, small, '#666', 34);
+    y += 44;
+  }
+  await flush();
+  const enc = new TextEncoder(), parts = [], offs = [];
+  let size = 0;
+  const add = d => { const b = typeof d === 'string' ? enc.encode(d) : d; parts.push(b); size += b.length; };
+  const obj = (n, ...body) => { offs[n] = size; add(n + ' 0 obj\n'); body.forEach(add); add('\nendobj\n'); };
+  add('%PDF-1.4\n');
+  obj(1, '<</Type/Catalog/Pages 2 0 R>>');
+  obj(2, `<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_, i) => 3 + i * 3 + ' 0 R').join(' ')}]>>`);
+  pages.forEach((jpg, i) => {
+    const n = 3 + i * 3, draw = 'q 595 0 0 842 0 0 cm /I Do Q';
+    obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</XObject<</I ${n + 1} 0 R>>>>/Contents ${n + 2} 0 R>>`);
+    obj(n + 1, `<</Type/XObject/Subtype/Image/Width ${W}/Height ${H}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>\nstream\n`, jpg, '\nendstream');
+    obj(n + 2, `<</Length ${draw.length}>>\nstream\n${draw}\nendstream`);
+  });
+  const start = size;
+  add(`xref\n0 ${offs.length}\n0000000000 65535 f \n` + offs.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join(''));
+  add(`trailer\n<</Size ${offs.length}/Root 1 0 R>>\nstartxref\n${start}\n%%EOF\n`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+async function give(blob, ext) {
+  const name = 'zametki-' + isoDay(Date.now()) + '.' + ext, file = new File([blob], name, { type: blob.type });
+  // На телефоне открывается меню «Поделиться», на компьютере файл скачивается.
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+async function exportAs(btn, make, ext) {
+  btn.disabled = true; $('exMsg').textContent = '';
+  try { await give(await make(), ext); }
+  catch { $('exMsg').textContent = 'Не получилось создать файл. Попробуйте ещё раз.'; }
+  btn.disabled = false;
+}
 function list() {
   $('empty').hidden = pins.length > 0;
   // По дате, от ранних к поздним; в один день - в порядке добавления.
-  const byDate = [...pins].sort((a, b) => isoDay(a.at).localeCompare(isoDay(b.at)));
+  const byDate = sorted();
+  $('export').hidden = !pins.length; $('exMsg').textContent = '';
   $('list').replaceChildren(...byDate.map((p, i) => {
     const li = document.createElement('li'), b = document.createElement('button');
     const n = document.createElement('span'), box = document.createElement('span'), t = document.createElement('span'), s = document.createElement('small');
@@ -315,6 +413,8 @@ function tab(notes) {
   if (notes) list();
 }
 
+$('toPdf').onclick = e => exportAs(e.currentTarget, asPdf, 'pdf');
+$('toTxt').onclick = e => exportAs(e.currentTarget, () => new Blob(['\ufeff' + asText()], { type: 'text/plain;charset=utf-8' }), 'txt');
 $('tabMap').onclick = () => tab(false);
 $('tabNotes').onclick = () => tab(true);
 $('text').oninput = () => { if (current) { current.note = $('text').value; store(); } };
