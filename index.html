@@ -226,51 +226,232 @@ function draw(p) {
   el.onclick = e => { e.stopPropagation(); placing ? addPin(p.lng, p.lat, p.place) : open(p); };
   markers.set(p.id, new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map));
 }
-// Поиск: наружу уходит только набранный текст, по нажатию «Найти».
+// Поиск: наружу уходят набранный текст и примерное место на карте.
 let target = null, searchNo = 0;
 function clearTarget() { target?.marker.remove(); target = null; setPlacing(false); }
 function hideFound() { searchNo++; $('found').hidden = true; }
 function showFound(items) { $('found').replaceChildren(...items); $('found').hidden = false; }
 function foundText(t) { const li = document.createElement('li'), p = document.createElement('p'); p.setAttribute('role', 'status'); p.textContent = t; li.append(p); return li; }
-function addressOf(x) {
-  const a = x.address || {}, street = a.road || a.pedestrian || a.square;
-  const city = a.city || a.town || a.village || a.hamlet || a.state || '';
-  const head = street ? street + (a.house_number ? ', ' + a.house_number : '') : x.name || x.display_name.split(',')[0];
-  return { head, rest: city && city !== head ? city : a.state && a.state !== head ? a.state : '' };
+const COUNTRIES = 'ru'.split(','), ONE_COUNTRY = true;
+const ZONE = [19, 41, 180, 82];
+const fold = t => t.toLowerCase().replace(/ß/g, 'ss').replace(/ł/g, 'l').replace(/ø/g, 'o').replace(/æ/g, 'ae').replace(/ё/g, 'е').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const words = t => fold(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+// Раскрывает сокращения, убирает квартиру, подъезд и строение.
+function tidy(q) {
+  const B = '(?<![\\p{L}\\p{N}])', rules = [
+    ['(?<=\\d.*)(?:interno|int|scala|piano|appartamento|apt|apartment|flat|wohnung|whg|квартира|кв|подъезд|этаж|офис|строение|стр)(?:\\.\\s*|\\s+)(?:\\d+\\p{L}?|\\p{L})(?![\\p{L}\\p{N}])', ''],
+    ['(?:n\\.?\\s?[°º]|nr\\.|no\\.|n\\.|№|дом\\s|д\\.)\\s*(?=\\d)', ''],
+    ['(?:v\\.le|vle\\.?)\\s*(?=\\p{L})', 'viale '], ['(?:p\\.?\\s?z?za|p\\.zza)\\.?\\s+', 'piazza '], ['c\\.so\\s*', 'corso '], ['l\\.go\\s*', 'largo '], ['v\\.\\s*(?=\\p{L})', 'via '],
+    ['(?:bd|bld|blvd|boul)\\.?\\s+(?=\\p{L})', 'boulevard '], ['(?:avda|avd)\\.?\\s+', 'avenida '], ['c/\\s*', 'calle '],
+    ['ul\\.\\s*', ''], ['ул(?:\\.\\s*|\\s+)', 'улица '], ['(?:пр-т|пр-кт|просп(?!ект))\\.?\\s*', 'проспект '], ['пер\\.\\s*', 'переулок '], ['наб\\.\\s*', 'набережная '], ['(?:б-р|бул\\.)\\s*', 'бульвар '], ['пл\\.\\s*', 'площадь '], ['ш\\.\\s*', 'шоссе ']
+  ];
+  for (const [re, to] of rules) q = q.replace(new RegExp(B + re, 'giu'), to);
+  return q.replace(/(\p{L})(s)tr\.(?=\s|\d|,|$)/giu, '$1$2traße ').replace(/\s+/g, ' ').replace(/\s+,/g, ',').replace(/^[\s,]+|[\s,]+$/g, '');
 }
-async function search(q) {
-  const no = ++searchNo;
-  showFound([foundText('Ищу…')]);
-  try {
-    const b = map.getBounds();
-    const res = await fetch('https://nominatim.openstreetmap.org/search?' + new URLSearchParams({
-      q, format: 'jsonv2', addressdetails: 1, limit: 6, countrycodes: 'ru', 'accept-language': 'ru',
-      viewbox: [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].join(',')
-    }));
-    if (!res.ok) throw new Error(res.status);
-    const data = await res.json();
+// Номер дома - последнее короткое число (в индексах больше цифр).
+function houseOf(q) {
+  const m = q.match(/(?<![\p{L}\p{N}])\d{1,4}(?:\s?[a-zа-я](?![\p{L}\p{N}]))?(?:\/\d+)?(?![\p{L}\p{N}])/giu);
+  return m ? m[m.length - 1].replace(/\s/g, '').toLowerCase() : '';
+}
+function near(a, b) {
+  if (a === b) return 1;
+  if (/\d/.test(a)) return 0;
+  if (a.length > 2 && b.startsWith(a)) return 0.95;
+  if (a.length < 4 || Math.abs(a.length - b.length) > 2) return 0;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] !== b[j - 1]));
+    row = next;
+  }
+  return row[b.length] <= (a.length > 7 ? 2 : 1) ? 0.8 : 0;
+}
+const regions = new Intl.DisplayNames(['ru'], { type: 'region' });
+const countryName = c => { try { return regions.of(c.toUpperCase()); } catch { return ''; } };
+const closeUp = () => map.getZoom() >= 7;
+function score(x, q, house) {
+  const want = words(q).filter(w => !/^\d/.test(w) || w.length === 5), have = words(x.all);
+  let got = 0, sum = 0;
+  for (const w of want) { sum += w.length; got += w.length * Math.max(0, ...have.map(h => near(w, h))); }
+  let s = sum ? 10 * got / sum : 0;
+  if (house) s += x.house === house ? 4 : x.house && x.house.split(/[^\p{L}\p{N}]/u)[0] === house ? 3 : x.house ? -2 : 0;
+  if (closeUp()) {
+    const c = map.getCenter(), km = c.distanceTo(new maplibregl.LngLat(x.lng, x.lat)) / 1000;
+    s -= 1.2 * Math.log10(1 + km);
+  }
+  return s - x.rank * 0.15;
+}
+function item(x) {
+  const line = x.street && (x.house ? x.street + ', ' + x.house : x.street);
+  const head = (x.wantHouse && x.house && line) || x.name || line;
+  const country = countryName(x.cc);
+  const rest = [...new Set([line, x.city, ONE_COUNTRY && x.city ? '' : country])].filter(t => t && t !== head && !(t === x.street && head.startsWith(t)));
+  return { ...x, head, rest: rest.join(', '), all: [x.name, x.street, x.city, x.extra, country].filter(Boolean).join(' ') };
+}
+let photonOff = 0;
+async function photon(q, house, signal) {
+  const p = new URLSearchParams({ q, limit: 12, bbox: ZONE.join(',') });
+  if (closeUp()) { const c = map.getCenter(); p.set('lat', c.lat.toFixed(2)); p.set('lon', c.lng.toFixed(2)); p.set('zoom', 11); }
+  if (Date.now() < photonOff) throw new Error('pause');
+  const res = await fetch('https://photon.komoot.io/api/?' + p, { signal }).catch(e => { if (e.name !== 'AbortError') photonOff = Date.now() + 300000; throw e; });
+  if (!res.ok) { photonOff = Date.now() + 300000; throw new Error(res.status); }
+  return (await res.json()).features.filter(f => COUNTRIES.includes((f.properties.countrycode || '').toLowerCase())).map((f, rank) => {
+    const o = f.properties, e = o.extent, isStreet = o.type === 'street';
+    return item({
+      key: (o.osm_type || '') + o.osm_id, rank, wantHouse: !!house, lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1],
+      name: isStreet ? '' : o.name, street: isStreet ? o.name : o.street, house: (o.housenumber || '').toLowerCase(),
+      city: o.city || o.county || o.state || '', extra: [o.postcode, o.district, o.locality, o.state, o.country].join(' '), cc: o.countrycode,
+      box: !isStreet && !o.street && e ? [[e[0], e[3]], [e[2], e[1]]] : null
+    });
+  }).filter(x => x.head);
+}
+async function nominatim(q, house) {
+  const p = new URLSearchParams({ q, format: 'jsonv2', addressdetails: 1, limit: 8, countrycodes: COUNTRIES.join(','), 'accept-language': 'ru' });
+  if (closeUp()) { const b = map.getBounds(); p.set('viewbox', [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map(n => n.toFixed(2)).join(',')); }
+  const res = await fetch('https://nominatim.openstreetmap.org/search?' + p);
+  if (!res.ok) throw new Error(res.status);
+  return (await res.json()).map((o, rank) => {
+    const a = o.address || {}, street = a.road || a.pedestrian || a.square || '', b = (o.boundingbox || []).map(Number);
+    return item({
+      key: (o.osm_type || ' ')[0].toUpperCase() + o.osm_id, rank, wantHouse: !!house, lng: +o.lon, lat: +o.lat,
+      name: o.name === street ? '' : o.name || (street ? '' : o.display_name.split(',')[0]), street, house: (a.house_number || '').toLowerCase(),
+      city: a.city || a.town || a.village || a.municipality || a.hamlet || a.state || '', extra: o.display_name, cc: a.country_code || '',
+      box: !street && b.length === 4 ? [[b[2], b[0]], [b[3], b[1]]] : null
+    });
+  }).filter(x => x.head);
+}
+function rankAll(lists, q, house) {
+  const keys = new Set(), names = new Set();
+  return lists.flat().map(x => ({ ...x, score: score(x, q, house) })).sort((a, b) => b.score - a.score).filter(x => {
+    const n = fold(x.head + '|' + x.city + '|' + x.cc);
+    if (keys.has(x.key) || names.has(n)) return false;
+    keys.add(x.key); names.add(n); return true;
+  });
+}
+const cityHits = q => {
+  const w = fold(q);
+  return CITIES.filter(([n]) => fold(n).startsWith(w)).slice(0, 2).map(([n, lng, lat]) => ({ head: n, rest: '', lng, lat, zoom: 12 }));
+};
+function pointIn(q) {
+  const m = q.match(/(-?\d{1,2}\.\d{3,})\s*[,;\s]\s*(-?\d{1,3}\.\d{3,})/);
+  return m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180 ? { head: m[1] + ', ' + m[2], rest: '', lat: +m[1], lng: +m[2] } : null;
+}
+function row(x) {
+  const li = document.createElement('li'), btn = document.createElement('button'), small = document.createElement('small');
+  btn.type = 'button'; btn.textContent = x.head; small.textContent = x.rest; btn.append(small);
+  btn.onclick = () => {
+    hideFound(); clearTarget(); close();
+    const el = document.createElement('div');
+    el.className = 'target';
+    target = { lng: x.lng, lat: x.lat, place: x.rest ? x.head + ', ' + x.rest : x.head, marker: new maplibregl.Marker({ element: el }).setLngLat([x.lng, x.lat]).addTo(map) };
+    $('q').value = x.head; $('q').blur(); setPlacing(false);
+    if (x.box && x.box[1][1] - x.box[0][1] > 0.02) map.fitBounds(x.box, { padding: 40, maxZoom: 16 });
+    else map.flyTo({ center: [x.lng, x.lat], zoom: x.zoom || 16.5 });
+  };
+  li.append(btn); return li;
+}
+// Список улиц города (Overpass), загружается один раз: нужен, чтобы прощать опечатки.
+const areas = new Map();
+function areaOf(q) {
+  const w = words(q);
+  for (const [name, lng, lat] of CITIES) {
+    const n = words(name), at = w.findIndex((_, i) => n.every((t, k) => near(w[i + k] || '', t) >= 0.8 && (w[i + k] || '').length >= t.length - 1));
+    if (at >= 0 && w.length > n.length) return { name, lng, lat, want: w.filter((_, i) => i < at || i >= at + n.length) };
+  }
+  if (map.getZoom() < 11) return null;
+  const c = map.getCenter();
+  return { name: '', lng: c.lng, lat: c.lat, want: w };
+}
+async function loadStreets(a) {
+  const key = a.lat.toFixed(1) + ',' + a.lng.toFixed(1);
+  if (areas.has(key)) return areas.get(key);
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 9000);
+  const job = fetch('https://overpass-api.de/api/interpreter', {
+    method: 'POST', signal: stop.signal,
+    body: new URLSearchParams({ data: `[out:json][timeout:8];way(around:5000,${a.lat.toFixed(2)},${a.lng.toFixed(2)})[highway][highway!~"^(footway|path|steps|track|service|cycleway)$"][name];out tags center qt;` })
+  }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
+    const list = new Map();
+    for (const e of d.elements) if (e.center && !list.has(e.tags.name)) list.set(e.tags.name, { name: e.tags.name, lng: e.center.lon, lat: e.center.lat });
+    return [...list.values()];
+  }).finally(() => clearTimeout(timer));
+  areas.set(key, job);
+  job.catch(() => setTimeout(() => areas.delete(key), 60000));
+  return job;
+}
+function likeStreets(list, a) {
+  const want = a.want.filter(w => !/^\d/.test(w) && w.length > 1);
+  if (!want.length) return [];
+  return list.map(x => {
+    const have = words(x.name), fit = want.map(w => Math.max(0, ...have.map(h => near(w, h))));
+    return { ...x, city: a.name, s: Math.min(...fit) < 0.8 ? 0 : fit.reduce((p, c) => p + c) / want.length - have.length * 0.01 };
+  }).filter(x => x.s).sort((p, c) => c.s - p.s).slice(0, 5);
+}
+async function findStreets(q) {
+  const a = areaOf(q);
+  if (!a || !a.want.some(w => w.length > 3)) return [];
+  return likeStreets(await loadStreets(a).catch(() => []), a);
+}
+function streetRow(x, house) {
+  const li = row({ head: x.name + (house ? ', ' + house : ''), rest: x.city || 'На этой карте', lng: x.lng, lat: x.lat });
+  if (house) li.firstChild.onclick = () => { $('q').value = x.name + ', ' + house + (x.city ? ', ' + x.city : ''); search($('q').value); };
+  return li;
+}
+const withCities = (cities, found) => [...cities, ...found.filter(x => !cities.some(c => Math.hypot(c.lng - x.lng, c.lat - x.lat) < 0.15 && !x.street))].slice(0, 7);
+// Подсказки при вводе: Photon, с паузой между запросами.
+let typing, asked;
+function suggest() {
+  clearTimeout(typing); asked?.abort();
+  const raw = $('q').value.trim(), q = tidy(raw);
+  if (q.length < 3) return;
+  const at = pointIn(raw), cities = cityHits(q);
+  if (at) return showFound([row(at)]);
+  const house = houseOf(q);
+  if (cities.length) showFound(cities.map(row));
+  const no = searchNo;
+  typing = setTimeout(async () => {
+    asked = new AbortController();
+    const [near4, far] = await Promise.all([findStreets(q), photon(q, house, asked.signal).catch(() => [])]);
     if (no !== searchNo) return;
-    const seen = new Set(), items = [];
-    for (const x of data) {
-      const { head, rest } = addressOf(x), key = head + '|' + rest;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const li = document.createElement('li'), btn = document.createElement('button'), small = document.createElement('small');
-      btn.type = 'button'; btn.textContent = head; small.textContent = rest; btn.append(small);
-      btn.onclick = () => {
-        hideFound(); clearTarget(); close();
-        const at = [+x.lon, +x.lat], el = document.createElement('div');
-        el.className = 'target';
-        target = { lng: at[0], lat: at[1], place: rest ? head + ', ' + rest : head, marker: new maplibregl.Marker({ element: el }).setLngLat(at).addTo(map) };
-        $('q').value = head; $('q').blur(); setPlacing(false);
-        const area = !x.address?.road && x.boundingbox?.map(Number);
-        if (area && area[1] - area[0] > 0.02) map.fitBounds([[area[2], area[0]], [area[3], area[1]]], { padding: 40, maxZoom: 16 });
-        else map.flyTo({ center: at, zoom: 16.5 });
-      };
-      li.append(btn); items.push(li);
+    const all = withCities(cities, rankAll([far], q, house)), seen = new Set(all.map(x => fold(x.street || x.head)));
+    const here = near4.filter(x => !seen.has(fold(x.name))).slice(0, 4).map(x => streetRow(x, house));
+    if (all.length || here.length) showFound([...here, ...all.map(row)].slice(0, 7));
+  }, 450);
+}
+// Полный поиск: два сервиса сразу, результаты объединяются.
+async function search(raw) {
+  clearTimeout(typing); asked?.abort();
+  const no = ++searchNo, at = pointIn(raw);
+  let q = tidy(raw);
+  const house = houseOf(q), cities = cityHits(q);
+  if (at) return showFound([row(at)]);
+  if (!q) return;
+  showFound([foundText('Ищу…')]);
+  const got = await Promise.allSettled([nominatim(q, house), photon(q, house)]);
+  if (no !== searchNo) return;
+  let lists = got.map(g => g.value || []), note = '';
+  const exact = l => l.flat().some(x => house && (x.house === house || x.house.split(/[^\p{L}\p{N}]/u)[0] === house) && score(x, q, house) > (closeUp() ? 5 : 9));
+  const poor = house ? !exact(lists) : !lists.flat().length, close = poor ? await findStreets(q) : [], fix = close[0];
+  if (no !== searchNo) return;
+  if (fix) {
+    await new Promise(ok => setTimeout(ok, 1100));
+    if (no !== searchNo) return;
+    q = fix.name + (house ? ' ' + house : '') + (fix.city ? ', ' + fix.city : '');
+    lists.push(await nominatim(q, house).catch(() => []));
+    if (no !== searchNo) return;
+  }
+  if (house && !exact(lists)) {
+    const i = q.toLowerCase().lastIndexOf(house), street = i < 0 ? '' : tidy(q.slice(0, i) + ' ' + q.slice(i + house.length));
+    if (words(street).length) {
+      await new Promise(ok => setTimeout(ok, 1100));
+      if (no !== searchNo) return;
+      lists.push(await nominatim(street, '').catch(() => []));
+      if (no !== searchNo) return;
+      note = 'Точного дома нет, вот самое похожее.';
     }
-    showFound(items.length ? items : [foundText('Ничего не нашлось. Попробуйте добавить город или номер дома.')]);
-  } catch { if (no === searchNo) showFound([foundText('Поиск не ответил. Проверьте интернет и попробуйте ещё раз.')]); }
+  }
+  const all = withCities(cities, rankAll(lists, q, house));
+  if (all.length) return showFound([...(note ? [foundText(note)] : []), ...all.map(row)]);
+  showFound([foundText(got.every(g => g.status === 'rejected') ? 'Поиск не ответил. Проверьте интернет и попробуйте ещё раз.' : 'Ничего не нашлось. Попробуйте добавить город.')]);
 }
 function addPin(lng, lat, place) {
   const p = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), lng, lat, place, note: '', at: Date.now() };
@@ -478,7 +659,14 @@ async function start() {
   $('moscow').onclick = () => map.flyTo({ center: [37.6176, 55.7520], zoom: 13.2 });
   $('add').onclick = () => target && !placing ? addPin(target.lng, target.lat, target.place) : setPlacing(!placing);
   $('search').onsubmit = e => { e.preventDefault(); const q = $('q').value.trim(); if (q) search(q); };
-  $('q').oninput = () => { hideFound(); if (target) clearTarget(); };
+  $('q').oninput = () => { hideFound(); if (target) clearTarget(); suggest(); };
+  $('search').onkeydown = e => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key], all = [...$('found').querySelectorAll('button')];
+    if (!step || $('found').hidden || !all.length) return;
+    e.preventDefault();
+    const i = all.indexOf(document.activeElement) + step;
+    (i < 0 ? $('q') : all[Math.min(i, all.length - 1)]).focus();
+  };
   map.on('click', e => {
     hideFound();
     if (!placing) return close();
