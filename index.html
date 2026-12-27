@@ -135,7 +135,7 @@ li small{display:block;color:#bdbdbd;margin-top:6px;font-size:13px}
     <textarea id="text" aria-label="Заметка" placeholder="Что здесь было?"></textarea>
     <div class="row"><button type="button" id="del">Удалить</button><button type="button" id="more">Ещё одна здесь</button><button id="save">Готово</button></div>
   </form>
-  <section id="notes" hidden><p id="empty">Пока пусто. Поставьте первую булавку на карте.</p><div id="export"><span>Сохранить список</span><button id="toPdf">PDF</button><button id="toTxt">Текст</button><p id="exMsg" role="status"></p></div>
+  <section id="notes" hidden><p id="empty">Пока пусто. Поставьте первую булавку на карте.</p><div id="export"><span>Сохранить список</span><button id="toPdf">PDF</button><button id="toTxt">Текст</button><button id="fromPdf">Загрузить из PDF</button><input type="file" id="pdfFile" accept="application/pdf,.pdf" hidden><p id="exMsg" role="status"></p><p>В сохранённом PDF лежат и сами заметки. На новом телефоне нажмите «Загрузить из PDF» и выберите этот файл.</p></div>
     <ol id="list"></ol></section>
 </main>
 <dialog id="lock">
@@ -493,7 +493,12 @@ function setPlacing(on) {
   $('map').classList.toggle('placing', on);
   say(on ? 'Нажмите на место на карте' : '');
 }
-function commit() { if (current) { current.note = $('text').value.trim(); store(); } }
+function commit() {
+  if (!current) return;
+  const note = $('text').value.trim();
+  if (note !== current.note) { current.note = note; current.up = Date.now(); }
+  store();
+}
 function close() {
   commit();
   if (current) markers.get(current.id)?.getElement().classList.remove('active');
@@ -534,6 +539,49 @@ function wrap(c, text, width) {
   return out;
 }
 // Страницы A4 рисуются на холсте: так кириллица и эмодзи видны на любом телефоне.
+// Заметки кладутся внутрь PDF, чтобы их можно было загрузить на другом телефоне.
+function pack(list) {
+  let bin = '';
+  for (const b of new TextEncoder().encode(JSON.stringify(list))) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+function unpack(text) {
+  const m = text.match(/MAPNOTES1:([A-Za-z0-9+/=]+):END/);
+  if (!m) return null;
+  const list = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]), c => c.charCodeAt(0))));
+  return list.filter(p => p && Number.isFinite(p.lng) && Math.abs(p.lng) <= 180 && Number.isFinite(p.lat) && Math.abs(p.lat) <= 90 && Number.isFinite(p.at) && Math.abs(p.at) < 8.64e15)
+    .map(p => ({ id: String(p.id || ''), lng: p.lng, lat: p.lat, place: String(p.place || ''), note: String(p.note || ''), at: p.at, ...(Number.isFinite(p.up) ? { up: p.up } : {}) }));
+}
+// Уже имеющиеся записи не теряются: побеждает более поздняя правка, а при сомнении остаются обе.
+function merge(list) {
+  const next = pins.map(p => ({ ...p })), same = (a, b) => a.lng === b.lng && a.lat === b.lat && a.note === b.note && isoDay(a.at) === isoDay(b.at);
+  let added = 0, changed = 0;
+  for (const p of list) {
+    if (next.some(x => same(x, p))) continue;
+    const mine = next.find(x => x.id === p.id);
+    if (mine && (p.up || 0) !== (mine.up || 0)) {
+      if ((p.up || 0) > (mine.up || 0)) { Object.assign(mine, p); changed++; }
+      continue;
+    }
+    next.push(mine || !p.id ? { ...p, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8) } : p); added++;
+  }
+  return { next, added, changed };
+}
+async function fromPdf(file) {
+  const say = t => $('exMsg').textContent = t;
+  let got;
+  try { got = unpack(new TextDecoder('latin1').decode(await file.arrayBuffer())); } catch { return say("Не получилось прочитать файл. Попробуйте ещё раз."); }
+  if (!got) return say("В этом файле нет заметок для загрузки. Подойдёт только PDF, сохранённый в приложении после этого обновления.");
+  const { next, added, changed } = merge(got);
+  if (!added && !changed) return say("Все заметки из этого файла уже есть.");
+  try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { return say("Не хватило места: заметки не сохранились."); }
+  navigator.storage?.persist?.();
+  markers.forEach(m => m.remove()); markers.clear();
+  pins = next;
+  if (map) { pins.forEach(draw); arrange(); }
+  list();
+  say('Загружено новых: ' + added + (changed ? ', обновлено: ' + changed : ''));
+}
 async function asPdf() {
   const W = 1240, H = 1754, M = 110, X = M + 110, pages = [];
   const serif = getComputedStyle(document.querySelector('h1')).fontFamily, sans = getComputedStyle(document.body).fontFamily;
@@ -566,7 +614,8 @@ async function asPdf() {
   const add = d => { const b = typeof d === 'string' ? enc.encode(d) : d; parts.push(b); size += b.length; };
   const obj = (n, ...body) => { offs[n] = size; add(n + ' 0 obj\n'); body.forEach(add); add('\nendobj\n'); };
   add('%PDF-1.4\n');
-  obj(1, '<</Type/Catalog/Pages 2 0 R>>');
+  const box = 3 + pages.length * 3, data = 'MAPNOTES1:' + pack(pins) + ':END';
+  obj(1, `<</Type/Catalog/Pages 2 0 R/MapNotes ${box} 0 R>>`);
   obj(2, `<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_, i) => 3 + i * 3 + ' 0 R').join(' ')}]>>`);
   pages.forEach((jpg, i) => {
     const n = 3 + i * 3, draw = 'q 595 0 0 842 0 0 cm /I Do Q';
@@ -574,6 +623,7 @@ async function asPdf() {
     obj(n + 1, `<</Type/XObject/Subtype/Image/Width ${W}/Height ${H}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>\nstream\n`, jpg, '\nendstream');
     obj(n + 2, `<</Length ${draw.length}>>\nstream\n${draw}\nendstream`);
   });
+  obj(box, `<</Length ${data.length}>>\nstream\n${data}\nendstream`);
   const start = size;
   add(`xref\n0 ${offs.length}\n0000000000 65535 f \n` + offs.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join(''));
   add(`trailer\n<</Size ${offs.length}/Root 1 0 R>>\nstartxref\n${start}\n%%EOF\n`);
@@ -601,7 +651,8 @@ function list() {
   $('empty').hidden = pins.length > 0;
   // По дате, от ранних к поздним; в один день - в порядке добавления.
   const byDate = sorted();
-  $('export').hidden = !pins.length; $('exMsg').textContent = '';
+  for (const el of [$('export').querySelector('span'), $('toPdf'), $('toTxt')]) el.hidden = !pins.length;
+  $('exMsg').textContent = '';
   $('list').replaceChildren(...byDate.map((p, i) => {
     const li = document.createElement('li'), b = document.createElement('button');
     const n = document.createElement('span'), box = document.createElement('span'), t = document.createElement('span'), s = document.createElement('small');
@@ -622,13 +673,15 @@ function tab(notes) {
 }
 
 $('toPdf').onclick = e => exportAs(e.currentTarget, asPdf, 'pdf');
+$('fromPdf').onclick = () => $('pdfFile').click();
+$('pdfFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await fromPdf(f); };
 $('toTxt').onclick = e => exportAs(e.currentTarget, () => new Blob(['\ufeff' + asText()], { type: 'text/plain;charset=utf-8' }), 'txt');
 $('tabMap').onclick = () => tab(false);
 $('tabNotes').onclick = () => tab(true);
-$('text').oninput = () => { if (current) { current.note = $('text').value; store(); } };
+$('text').oninput = () => { if (current) { current.note = $('text').value; current.up = Date.now(); store(); } };
 $('date').onchange = () => {
   const v = $('date').value;
-  if (current && v) { current.at = new Date(v + 'T12:00').getTime(); store(); }
+  if (current && v) { current.at = new Date(v + 'T12:00').getTime(); current.up = Date.now(); store(); }
 };
 $('sheet').onsubmit = e => { e.preventDefault(); close(); };
 $('more').onclick = () => {
